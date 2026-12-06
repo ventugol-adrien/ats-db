@@ -1,5 +1,10 @@
 CREATE TABLE IF NOT EXISTS jobs (
-	id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+	id TEXT PRIMARY KEY DEFAULT (lower(
+		hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+		substr(hex(randomblob(2)), 2) || '-' ||
+		substr('89ab', (random() & 3) + 1, 1) ||
+		substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))
+	)),
 	entry_date TEXT DEFAULT CURRENT_TIMESTAMP,
 	modified_date TEXT DEFAULT CURRENT_TIMESTAMP,
 	company TEXT,
@@ -12,7 +17,12 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 CREATE TABLE IF NOT EXISTS resumes (
-	id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+	id TEXT PRIMARY KEY DEFAULT (lower(
+		hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' ||
+		substr(hex(randomblob(2)), 2) || '-' ||
+		substr('89ab', (random() & 3) + 1, 1) ||
+		substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))
+	)),
 	entry_date TEXT DEFAULT CURRENT_TIMESTAMP,
 	modified_date TEXT DEFAULT CURRENT_TIMESTAMP,
 	technologies TEXT CHECK(technologies IS NULL OR (json_valid(technologies) AND json_type(technologies) = 'object')),

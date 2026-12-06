@@ -8,7 +8,7 @@ from ats_models import (
     parse_job_payload,
 )
 
-from ats_db.db import read_record, insert_record, delete_record
+from ats_db.db import Updates, read_record, insert_record, delete_record, update_record
 
 
 def read_job(job_id: str) -> JobRecord:
@@ -29,3 +29,15 @@ def insert_job(job: Mapping[str, object]) -> str | None:
 
 def delete_job(job_id: str) -> None:
     delete_record("jobs", job_id)
+
+
+def update_job(job_id: str, updates: Updates) -> None:
+    if not updates:
+        raise ValueError("Cannot update with an empty record")
+    record = read_job(job_id)
+    for path, value in updates:
+        record[path] = value
+    JobRecord.model_validate(record.model_dump(warnings=False))
+    columns = {path[0] for path, _ in updates if isinstance(path[0], str)}
+    row = job_to_row(record).model_dump(include=columns)
+    update_record("jobs", job_id, row)

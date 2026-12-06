@@ -1,6 +1,6 @@
 [project]
 name = "ats-db"
-version = "0.1.0"
+version = "0.2.0"
 description = "Add your description here"
 readme = "README.md"
 authors = [{ name = "Adrien Ventugol", email = "ventugol.adrien@gmail.com" }]
@@ -18,6 +18,4 @@ build-backend = "uv_build"
 ats-models = { path = "/home/adrien/dev/packages/ats-models", editable = true }
 
 [dependency-groups]
-dev = [
-    "pyright>=1.1.414",
-]
+dev = ["pyright>=1.1.414"]

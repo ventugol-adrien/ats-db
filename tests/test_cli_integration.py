@@ -186,13 +186,13 @@ class CliIntegrationTests(unittest.TestCase):
         path = self.root / "fresh.sqlite3"
         self.run_cli("jobs", "put", json.dumps(self.job()), database=path)
         job = self.rows("jobs", path)[0]
-        self.assertRegex(str(job["id"]), r"^[0-9a-f]{32}$")
+        self.assertRegex(str(job["id"]), r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertIsInstance(job["entry_date"], str)
         self.run_cli(
             "resumes", "put", data=json.dumps(self.resume(job=job["id"])), database=path,
         )
         resume = self.rows("resumes", path)[0]
-        self.assertRegex(str(resume["id"]), r"^[0-9a-f]{32}$")
+        self.assertRegex(str(resume["id"]), r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertEqual(resume["successful"], 0)
         self.assertEqual(json.loads(str(resume["basis_for_resumes"])), ["original"])
 

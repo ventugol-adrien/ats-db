@@ -102,14 +102,14 @@ class MigrationTests(unittest.TestCase):
             job = conn.execute(
                 "SELECT id, entry_date, modified_date FROM jobs WHERE id != 'job-1'"
             ).fetchone()
-            self.assertRegex(job[0], r"^[0-9a-f]{32}$")
+            self.assertRegex(job[0], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
             self.assertIsInstance(job[1], str)
             self.assertIsInstance(job[2], str)
             conn.execute("INSERT INTO resumes (item_json) VALUES ('{}')")
             resume = conn.execute(
                 "SELECT id, entry_date, successful FROM resumes WHERE id != 'resume-1'"
             ).fetchone()
-            self.assertRegex(resume[0], r"^[0-9a-f]{32}$")
+            self.assertRegex(resume[0], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
             self.assertIsInstance(resume[1], str)
             self.assertEqual(resume[2], 0)
             conn.execute("UPDATE jobs SET title = 'Updated' WHERE id = 'job-1'")

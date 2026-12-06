@@ -8,7 +8,7 @@ from ats_models import (
     resume_to_row,
 )
 
-from ats_db.db import read_record, insert_record, delete_record
+from ats_db.db import Updates, read_record, insert_record, delete_record, update_record
 
 
 def read_resume(resume_id: str) -> ResumeRecord:
@@ -30,3 +30,15 @@ def insert_resume(resume: Mapping[str, object]) -> str | None:
 
 def delete_resume(resume_id: str) -> None:
     delete_record("resumes", resume_id)
+
+
+def update_resume(resume_id: str, updates: Updates) -> None:
+    if not updates:
+        raise ValueError("Cannot update with an empty record")
+    record = read_resume(resume_id)
+    for path, value in updates:
+        record[path] = value
+    ResumeRecord.model_validate(record.model_dump(warnings=False))
+    columns = {path[0] for path, _ in updates if isinstance(path[0], str)}
+    row = resume_to_row(record).model_dump(include=columns)
+    update_record("resumes", resume_id, row)

@@ -1,3 +1,4 @@
+import io
 import json
 import sqlite3
 import tempfile
@@ -8,9 +9,9 @@ from unittest.mock import patch
 from pydantic import ValidationError
 from ats_models import application_from_row
 
-from ats_db import db
-from ats_db.jobs import delete_job, insert_job, read_job
-from ats_db.resumes import delete_resume, insert_resume, read_resume
+from ats_db import cli, db
+from ats_db.jobs import delete_job, insert_job, read_job, update_job
+from ats_db.resumes import delete_resume, insert_resume, read_resume, update_resume
 
 
 class CrudTests(unittest.TestCase):
@@ -76,7 +77,7 @@ class CrudTests(unittest.TestCase):
         self.assert_closed()
         row = self.row("jobs")
         self.assertEqual(job_id, row["id"])
-        self.assertRegex(row["id"], r"^[0-9a-f]{32}$")
+        self.assertRegex(row["id"], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertIsInstance(row["entry_date"], str)
         self.assertIsInstance(row["modified_date"], str)
         self.assertIsInstance(row["keywords"], str)
@@ -86,14 +87,13 @@ class CrudTests(unittest.TestCase):
         self.assertEqual(record.id, row["id"])
         self.assertEqual(record.entry_date, row["entry_date"])
         self.assertEqual(record.keywords.technologies, ["Python"])
-        self.assertEqual(db.read_job(row["id"]), record)
         self.assert_closed()
 
     def test_resume_round_trip_with_nested_values_and_defaults(self) -> None:
         resume_id = insert_resume(self.resume())
         row = self.row("resumes")
         self.assertEqual(resume_id, row["id"])
-        self.assertRegex(row["id"], r"^[0-9a-f]{32}$")
+        self.assertRegex(row["id"], r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertEqual(row["successful"], 0)
         self.assertIsInstance(row["positions"], str)
         self.assertEqual(json.loads(row["skills"]), [["SQLite"]])
@@ -168,7 +168,7 @@ class CrudTests(unittest.TestCase):
         self.assertIsNone(read_resume("resume-1").successful)
 
     def test_missing_records_raise_lookup_error(self) -> None:
-        for read in (read_job, read_resume, db.read_job):
+        for read in (read_job, read_resume):
             with self.subTest(read=read), self.assertRaises(LookupError):
                 read("missing")
             self.assert_closed()
@@ -270,6 +270,169 @@ class CrudTests(unittest.TestCase):
             resume_id = f"resume-{index}"
             insert_resume(self.resume(id=resume_id, basis_for_resumes=value))
             self.assertEqual(read_resume(resume_id).basis_for_resumes, value)
+
+    def test_resume_update_persists_nested_paths_and_metadata(self) -> None:
+        insert_resume(self.resume(id="resume-1", modified_date="2000-01-01"))
+        before = self.row("resumes")
+        update_resume("resume-1", [
+            (["positions", 0, "contributions", 0, "headline"], "Updated"),
+            (["technologies", "backend", 0], "Go"),
+            (["skills", 0, 0], "PostgreSQL"),
+            (["contact", "custom"], {"visible": True}),
+            (["successful"], True),
+            (["responsibilities"], None),
+        ])
+        self.assert_closed()
+        record = read_resume("resume-1")
+        self.assertEqual(record.positions[0].contributions[0].headline, "Updated")
+        self.assertEqual(record.technologies.backend, ["Go"])
+        self.assertEqual(record.skills, [["PostgreSQL"]])
+        self.assertEqual(record.contact.model_extra["custom"], {"visible": True})
+        self.assertEqual(record.successful, 1)
+        self.assertIsNone(record.responsibilities)
+        after = self.row("resumes")
+        self.assertNotEqual(after["modified_date"], before["modified_date"])
+        for column in ("id", "entry_date", "awards", "projects", "education"):
+            self.assertEqual(after[column], before[column])
+
+    def test_job_update_supports_sequential_changes_and_null_sections(self) -> None:
+        insert_job(self.job(id="job-1", keywords=None))
+        keywords = {"technologies": ["Python"]}
+        update_job("job-1", [
+            (["title"], "Senior Engineer"),
+            (["keywords"], keywords),
+            (["keywords", "technologies", 0], "Go"),
+        ])
+        self.assertEqual(keywords, {"technologies": ["Python"]})
+        self.assertEqual(read_job("job-1").title, "Senior Engineer")
+        self.assertEqual(read_job("job-1").keywords.technologies, ["Go"])
+        self.assert_closed()
+
+    def test_record_update_rejects_invalid_paths_without_writing(self) -> None:
+        insert_resume(self.resume(id="resume-1"))
+        before = self.row("resumes")
+        for path in (
+            [], ["unknown"], ['id" = NULL; --'], [0], [True],
+            ["positions", "0"], ["positions", 99],
+            ["positions", 0, "missing", "value"],
+            ["responsibilities", "value"],
+        ):
+            with self.subTest(path=path), self.assertRaises((ValueError, TypeError, IndexError, AttributeError)):
+                update_resume("resume-1", [
+                    (["responsibilities"], "Must roll back"), (path, "invalid"),
+                ])
+            self.assertEqual(self.row("resumes"), before)
+            self.assert_closed()
+        with self.assertRaises(ValueError):
+            update_resume("resume-1", [])
+
+    def test_record_update_validates_content_and_rolls_back_foreign_keys(self) -> None:
+        insert_resume(self.resume(id="resume-1"))
+        before = self.row("resumes")
+        for path, value, error in (
+            (["skills", 0, 0], 123, ValidationError),
+            (["successful"], "yes", ValidationError),
+            (["job"], "missing", sqlite3.IntegrityError),
+        ):
+            with self.subTest(path=path), self.assertRaises(error):
+                update_resume("resume-1", [
+                    (["responsibilities"], "Must roll back"), (path, value),
+                ])
+            self.assertEqual(self.row("resumes"), before)
+            self.assert_closed()
+        update_resume("resume-1", [(["successful"], True)])
+        self.assertEqual(read_resume("resume-1").successful, 1)
+
+    def test_record_update_missing_and_invalid_tables(self) -> None:
+        for update in (update_resume, update_job):
+            with self.subTest(update=update), self.assertRaises(LookupError):
+                update("missing", [(["id"], "new-id")])
+            self.assert_closed()
+        with self.assertRaises(ValueError):
+            db.update_record("unknown", "missing", {"title": "Updated"})
+        self.assert_closed()
+
+    def test_record_update_preserves_untouched_json_encodings(self) -> None:
+        db.insert_record("resumes", {
+            "id": "resume-1", "skills": '[ "Python" ]',
+            "awards": '[["Award", "Details"]]', "positions": None,
+        })
+        before = self.row("resumes")
+        update_resume("resume-1", [(["successful"], True)])
+        after = self.row("resumes")
+        for column in ("skills", "awards", "positions"):
+            self.assertEqual(after[column], before[column])
+
+    def test_record_update_parameterizes_values_and_ids(self) -> None:
+        insert_job(self.job(id="job-1"))
+        title = 'Updated", description = NULL; --'
+        db.update_record("jobs", "job-1", {"title": title})
+        self.assertEqual(read_job("job-1").title, title)
+        with self.assertRaises(LookupError):
+            db.update_record("jobs", "' OR 1=1 --", {"title": "Changed"})
+        self.assertEqual(read_job("job-1").title, title)
+
+    def test_record_update_id_still_refreshes_timestamp(self) -> None:
+        insert_job(self.job(id="job-1", modified_date="2000-01-01"))
+        update_job("job-1", [(["id"], "job-2")])
+        self.assertIsNone(db.read_record("jobs", "job-1"))
+        self.assertEqual(read_job("job-2").id, "job-2")
+        self.assertNotEqual(read_job("job-2").modified_date, "2000-01-01")
+
+    def test_record_update_does_not_create_intermediate_containers(self) -> None:
+        insert_job(self.job(id="job-1", keywords=None))
+        before = self.row("jobs")
+        with self.assertRaises(TypeError):
+            update_job("job-1", [(["keywords", "technologies", 0], "Go")])
+        self.assertEqual(self.row("jobs"), before)
+        self.assert_closed()
+
+    def test_read_returns_independent_models_without_writing(self) -> None:
+        insert_resume(self.resume(id="resume-1"))
+        insert_job(self.job(id="job-1"))
+        for table, read, record_id, path, value in (
+            ("resumes", read_resume, "resume-1", ["skills", 0, 0], "Go"),
+            ("jobs", read_job, "job-1", ["title"], "Senior Engineer"),
+        ):
+            with self.subTest(table=table):
+                before = self.row(table)
+                record = read(record_id)
+                original = record[path]
+                record[path] = value
+                self.assertEqual(record[path], value)
+                self.assertEqual(read(record_id)[path], original)
+                self.assertEqual(self.row(table), before)
+                self.assert_closed()
+
+    def test_low_level_update_rejects_empty_and_unknown_columns(self) -> None:
+        insert_job(self.job(id="job-1"))
+        before = self.row("jobs")
+        for updates in ({}, {"unknown": "value"}, {'id" = NULL; --': "value"}):
+            with self.subTest(updates=updates), self.assertRaises(ValueError):
+                db.update_record("jobs", "job-1", updates)
+            self.assertEqual(self.row("jobs"), before)
+            self.assert_closed()
+
+    def test_cli_patch_persists_nested_updates_from_argument_and_stdin(self) -> None:
+        for name, insert, read, payload, path in (
+            ("jobs", insert_job, read_job, self.job(), ["keywords", "technologies", 0]),
+            ("resumes", insert_resume, read_resume, self.resume(), ["technologies", "backend", 0]),
+        ):
+            for from_stdin in (False, True):
+                with self.subTest(name=name, from_stdin=from_stdin):
+                    record_id = f"{name}-{from_stdin}"
+                    insert({**payload, "id": record_id})
+                    updates = json.dumps([[path, "Python3"]])
+                    argv = [name, "patch", record_id]
+                    if not from_stdin:
+                        argv.append(updates)
+                    with (
+                        patch("sys.argv", argv),
+                        patch("sys.stdin", io.StringIO(updates)),
+                    ):
+                        getattr(cli, name)()
+                    self.assertEqual(read(record_id)[path], "Python3")
+                    self.assert_closed()
 
 
 if __name__ == "__main__":

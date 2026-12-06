@@ -5,10 +5,13 @@ from functools import wraps
 from typing import Literal, Callable, Concatenate
 import sqlite3
 
-from ats_models import JobRecord, JobRow, ResumeRow
+from pydantic import JsonValue
+
+from ats_models import JobRow, ResumeRow
 
 type SQLValue = str | int | float | bytes | None
 type Table = Literal["jobs", "resumes"]
+type Updates = list[tuple[list[str | int], JsonValue]]
 
 TABLE_COLUMNS = {
     "jobs": frozenset(JobRow.model_fields),
@@ -128,7 +131,26 @@ def delete_record(
     return changes
 
 
-def read_job(job_id: str) -> JobRecord:
-    from ats_db.jobs import read_job as read_job_record
-
-    return read_job_record(job_id)
+@db_op
+def update_record(
+    conn: sqlite3.Connection,
+    cursor: sqlite3.Cursor,
+    table: Table,
+    record_id: str,
+    updates: Mapping[str, SQLValue],
+) -> None:
+    validate_table(table)
+    unknown = updates.keys() - TABLE_COLUMNS[table]
+    if unknown:
+        raise ValueError(f"Unsupported columns for {table}: {sorted(unknown)!r}")
+    if not updates:
+        raise ValueError("Cannot update with an empty record")
+    columns = [column for column in updates if column != "modified_date"]
+    assignments = [f'"{column}" = ?' for column in columns]
+    assignments.append("modified_date = CURRENT_TIMESTAMP")
+    cursor.execute(
+        f"UPDATE {table} SET {', '.join(assignments)} WHERE id = ?",
+        (*[updates[column] for column in columns], record_id),
+    )
+    if cursor.rowcount == 0:
+        raise LookupError(f"Record not found: {record_id!r}")
