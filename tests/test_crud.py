@@ -11,7 +11,14 @@ from ats_models import application_from_row
 
 from ats_db import cli, db
 from ats_db.jobs import delete_job, insert_job, read_job, update_job
-from ats_db.resumes import delete_resume, insert_resume, read_resume, update_resume
+from ats_db.resumes import (
+    delete_resume,
+    get_orphaned_resumes,
+    get_successful_resumes,
+    insert_resume,
+    read_resume,
+    update_resume,
+)
 
 
 class CrudTests(unittest.TestCase):
@@ -103,6 +110,28 @@ class CrudTests(unittest.TestCase):
         self.assertEqual(record.technologies.backend, ["Python"])
         self.assertEqual(record.positions[0].contributions[0].headline, "Built an API")
         self.assert_closed()
+
+    def test_resume_listings_apply_default_and_requested_pagination(self) -> None:
+        for index in range(3):
+            insert_resume(
+                self.resume(
+                    id=f"resume-{index}",
+                    successful=True,
+                )
+            )
+
+        self.assertEqual(
+            [resume.id for resume in get_orphaned_resumes()],
+            ["resume-0", "resume-1", "resume-2"],
+        )
+        self.assertEqual(
+            [resume.id for resume in get_successful_resumes(2, 1)],
+            ["resume-1"],
+        )
+        self.assertEqual(
+            [resume.id for resume in get_successful_resumes(page_size=2)],
+            ["resume-0", "resume-1"],
+        )
 
     def test_insert_returns_explicit_text_ids(self) -> None:
         self.assertEqual(insert_job(self.job(id="job-explicit")), "job-explicit")

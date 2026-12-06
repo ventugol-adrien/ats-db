@@ -2,7 +2,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 from functools import wraps
-from typing import Literal, Callable, Concatenate
+from typing import Literal, Callable, Concatenate, Protocol, Sequence
 import sqlite3
 
 from pydantic import JsonValue
@@ -12,6 +12,7 @@ from ats_models import JobRow, ResumeRow
 type SQLValue = str | int | float | bytes | None
 type Table = Literal["jobs", "resumes"]
 type Updates = list[tuple[list[str | int], JsonValue]]
+type SQLParams = Sequence[SQLValue] | Mapping[str, SQLValue]
 
 TABLE_COLUMNS = {
     "jobs": frozenset(JobRow.model_fields),
@@ -77,6 +78,40 @@ def db_op[**P, R](
             close_connection()
 
     return wrapper
+
+
+class Paginated[**P, R](Protocol):
+    def __call__(
+        self,
+        page: int = ...,
+        page_size: int = ...,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> list[R]: ...
+
+
+def paginated[**P, R](
+    default_page: int = 1, default_page_size: int = 20
+) -> Callable[
+    [Callable[Concatenate[int, int, P], list[R]]],
+    Paginated[P, R],
+]:
+    def decorate(
+        func: Callable[Concatenate[int, int, P], list[R]],
+    ) -> Paginated[P, R]:
+        @wraps(func)
+        def wrapper(
+            page: int = default_page,
+            page_size: int = default_page_size,
+            *args: P.args,
+            **kwargs: P.kwargs,
+        ) -> list[R]:
+            offset = (page - 1) * page_size
+            return func(page_size, offset, *args, **kwargs)
+
+        return wrapper
+
+    return decorate
 
 
 @db_op
@@ -154,3 +189,25 @@ def update_record(
     )
     if cursor.rowcount == 0:
         raise LookupError(f"Record not found: {record_id!r}")
+
+
+@db_op
+def count_records(
+    conn: sqlite3.Connection,
+    cursor: sqlite3.Cursor,
+    table: Table,
+) -> int:
+    validate_table(table)
+    cursor.execute(f"SELECT COUNT(*) FROM {table}")
+    return cursor.fetchone()[0]
+
+
+@db_op
+def query(
+    conn: sqlite3.Connection,
+    cursor: sqlite3.Cursor,
+    sql: str,
+    params: SQLParams = (),
+) -> list[dict[str, SQLValue]]:
+    cursor.execute(sql, params)
+    return [dict(row) for row in cursor.fetchall()]

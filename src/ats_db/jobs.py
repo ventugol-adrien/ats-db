@@ -8,7 +8,15 @@ from ats_models import (
     parse_job_payload,
 )
 
-from ats_db.db import Updates, read_record, insert_record, delete_record, update_record
+from ats_db.db import (
+    Updates,
+    paginated,
+    read_record,
+    insert_record,
+    delete_record,
+    update_record,
+    query,
+)
 
 
 def read_job(job_id: str) -> JobRecord:
@@ -41,3 +49,14 @@ def update_job(job_id: str, updates: Updates) -> None:
     columns = {path[0] for path, _ in updates if isinstance(path[0], str)}
     row = job_to_row(record).model_dump(include=columns)
     update_record("jobs", job_id, row)
+
+
+@paginated(1, 20)
+def get_jobs(page_size: int, offset: int) -> list[JobRecord]:
+    sql = """
+    SELECT * FROM jobs
+    ORDER BY entry_date DESC
+    LIMIT ? OFFSET ?
+    """
+    rows = query(sql, (page_size, offset))
+    return [job_from_row(row) for row in rows]

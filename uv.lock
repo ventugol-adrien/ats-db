@@ -13,7 +13,7 @@ wheels = [
 
 [[package]]
 name = "ats-db"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "ats-models" },
@@ -32,7 +32,7 @@ dev = [{ name = "pyright", specifier = ">=1.1.414" }]
 
 [[package]]
 name = "ats-models"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "../ats-models" }
 dependencies = [
     { name = "pydantic" },
